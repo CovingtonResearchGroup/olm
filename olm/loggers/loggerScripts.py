@@ -4,7 +4,6 @@ Contains functions that are useful in general for manipulation of data logger da
 
 from pandas import DataFrame, Series, notnull, Timestamp
 from matplotlib.dates import date2num
-from numpy import arange
 
 #accepts a list of logger DateFrame objects as first argument
 def joinLoggers(loggerlist, how='inner', interpolate = False):
@@ -38,18 +37,19 @@ def joinLoggers(loggerlist, how='inner', interpolate = False):
         print("Problem with input list: Need to input a list of DataFrame objects")
         return None
 
-def joinAndResampleLoggers(loggerlist, interval, suffixes=[], how='inner', interpolate=False, limit=None):
+def joinAndResampleLoggers(loggerlist, interval, suffixes=None, how='inner', interpolate=False, limit=None):
     """
-    Joins and resamples data from DataFrame objects provided in a list.
+    Joins and resamples data from DataFrame and Series objects.
 
     Parameters
     ----------
-    loggerlist : list
-        List of logger pandas.core.dataframe.DataFrame objects to be joined.
+    loggerlist : list or dict
+        List or dict of DataFrame or Series objects. A Series retains its
+        name, or uses its list position or dict key if unnamed.
     interval : string
         Pandas offset string (http://pandas.pydata.org/pandas-docs/stable/timeseries.html#offset-aliases) on which the DataFrames should be resampled (e.g. 'H'=hour, 'T'=minute, 'D'=day).
-    suffixes : list
-        A list of strings (same length as loggerlist) that contains suffixes to be applied to each logger. This is useful if multiple loggers have the same column names.
+    suffixes : list or dict, optional
+        Suffixes by position or key to distinguish duplicate column names.
     how : string
         Method for joining loggers (default = 'inner').
     interpolate : boolean
@@ -63,45 +63,32 @@ def joinAndResampleLoggers(loggerlist, interval, suffixes=[], how='inner', inter
         DataFrame Object that contains joined DataFrames.
 
     """
-    #If no suffixes were passed, create a list full of None values
-    #  this keeps suffixes from being added in the code below
-    if suffixes==[]:
-        for i in arange(len(loggerlist)):
-            suffixes.append(None)
-    resampledList = []
-    if type(loggerlist)==list:
-        #print "Processing list type loggerlist..."
-        for i,logger in enumerate(loggerlist):
-            if suffixes[i]!=None:
-                logger.columns+='_'+suffixes[i]
-            resampledList.append(logger.resample(interval).mean())
-    elif type(loggerlist)==dict:
-        #print "Processing dict type loggerlist..."
-        for logger_key in list(loggerlist.keys()):            
-            logger = loggerlist[logger_key]
-            if type(suffixes)==dict:
-                if suffixes[logger_key]!=None:
-                    logger.columns+='_'+suffixes[logger_key]
-                resampledList.append(logger.resample(interval).mean())
-            else:
-                print("Problem with suffixes. If loggerlist is a dict, suffixes also must be a dict.")
-                return None
+    if isinstance(loggerlist, list):
+        loggers = enumerate(loggerlist)
+    elif isinstance(loggerlist, dict):
+        if suffixes and not isinstance(suffixes, dict):
+            print("Problem with suffixes. If loggerlist is a dict, suffixes also must be a dict.")
+            return None
+        loggers = loggerlist.items()
     else:
         print("Problem with logger list: Need to input a list or dict of DataFrame or Series objects")
         return None
-            
-    for i, logger in enumerate(resampledList):
-        if i==0:
-            joined=logger
-#            elif i==1:
-#                joined=joined.join(logger, how=how, lsuffix='_'+suffixes[0], rsuffix='_'+suffixes[1])
-#        elif i==3:
-#            return joined
+
+    joined = None
+    for key, logger in loggers:
+        if isinstance(logger, Series):
+            name = logger.name if logger.name is not None else key
+            logger = logger.to_frame(name=name)
+        suffix = suffixes[key] if suffixes else None
+        if suffix is not None:
+            logger = logger.add_suffix('_' + suffix)
+        resampled = logger.resample(interval).mean()
+        if joined is None:
+            joined = resampled
         else:
-            joined=joined.join(logger, how=how)#, rsuffix='_'+suffixes[i])
+            joined = joined.join(resampled, how=how)
     if interpolate:
         for col in joined.columns:
-#            print joined
 #            print col
             filled_col = joined[col].interpolate(limit=limit)
             joined[col] = filled_col
